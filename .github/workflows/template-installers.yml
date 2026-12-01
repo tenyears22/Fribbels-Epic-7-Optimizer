@@ -26,16 +26,20 @@ jobs:
             files: release/*.exe
           - name: macOS Intel
             runner: macos-15-intel
-            platform: '--mac dmg'
+            platform: '--mac dir'
             architecture: '--x64'
             artifact: macos-intel
             files: release/*.dmg
+            mac_app: release/mac/FribbelsE7Optimizer.app
+            mac_arch: x86_64
           - name: macOS Apple Silicon
             runner: macos-15
-            platform: '--mac dmg'
+            platform: '--mac dir'
             architecture: '--arm64'
             artifact: macos-apple-silicon
             files: release/*.dmg
+            mac_app: release/mac-arm64/FribbelsE7Optimizer.app
+            mac_arch: arm64
     env:
       NODE_OPTIONS: --openssl-legacy-provider
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -55,7 +59,7 @@ jobs:
           yarn --cwd app install --frozen-lockfile --ignore-scripts --non-interactive
       - name: Build the Electron app
         run: yarn build
-      - name: Create installer
+      - name: Package Electron app
         shell: bash
         env:
           PACKAGE_PLATFORM: ${{ matrix.platform }}
@@ -67,6 +71,23 @@ jobs:
             --config.publish.provider=github \
             --config.publish.owner="${GITHUB_REPOSITORY%/*}" \
             --config.publish.repo="${GITHUB_REPOSITORY#*/}"
+      - name: Create and verify macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MAC_APP_PATH: ${{ matrix.mac_app }}
+          MAC_ARCH: ${{ matrix.mac_arch }}
+        run: |
+          lipo -verify_arch "$MAC_ARCH" "$MAC_APP_PATH/Contents/MacOS/FribbelsE7Optimizer"
+          codesign --force --deep --sign - "$MAC_APP_PATH"
+          codesign --verify --deep --strict "$MAC_APP_PATH"
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          ditto "$MAC_APP_PATH" "$stage/FribbelsE7Optimizer.app"
+          ln -s /Applications "$stage/Applications"
+          image="release/FribbelsE7Optimizer-1.10.0-templates.preview-$MAC_ARCH.dmg"
+          hdiutil create -fs APFS -format UDZO -volname "Fribbels E7 Optimizer" -srcfolder "$stage" "$image"
+          hdiutil verify "$image"
       - name: Upload installer
         uses: actions/upload-artifact@v7
         with:
