@@ -1,0 +1,75 @@
+name: Template test installers
+
+on:
+  push:
+    branches:
+      - build/template-installers
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-2022
+            platform: '--win nsis'
+            architecture: '--x64'
+            artifact: windows-x64
+            files: release/*.exe
+          - name: macOS Intel
+            runner: macos-15-intel
+            platform: '--mac dmg'
+            architecture: '--x64'
+            artifact: macos-intel
+            files: release/*.dmg
+          - name: macOS Apple Silicon
+            runner: macos-15
+            platform: '--mac dmg'
+            architecture: '--arm64'
+            artifact: macos-apple-silicon
+            files: release/*.dmg
+    env:
+      NODE_OPTIONS: --openssl-legacy-provider
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install Yarn Classic
+        run: npm install --global yarn@1.22.22
+      - name: Install locked build and application dependencies
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts --non-interactive
+          yarn --cwd app install --frozen-lockfile --ignore-scripts --non-interactive
+      - name: Build the Electron app
+        run: yarn build
+      - name: Create installer
+        shell: bash
+        env:
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+          PACKAGE_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          yarn electron-builder $PACKAGE_PLATFORM "$PACKAGE_ARCHITECTURE" --publish never \
+            --config.npmRebuild=false \
+            --config.extraMetadata.version=1.10.0-templates.preview \
+            --config.publish.provider=github \
+            --config.publish.owner="${GITHUB_REPOSITORY%/*}" \
+            --config.publish.repo="${GITHUB_REPOSITORY#*/}"
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: fribbels-templates-${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
