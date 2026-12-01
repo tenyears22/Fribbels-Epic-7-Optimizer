@@ -78,7 +78,7 @@ jobs:
           MAC_APP_PATH: ${{ matrix.mac_app }}
           MAC_ARCH: ${{ matrix.mac_arch }}
         run: |
-          lipo -verify_arch "$MAC_ARCH" "$MAC_APP_PATH/Contents/MacOS/FribbelsE7Optimizer"
+          lipo "$MAC_APP_PATH/Contents/MacOS/FribbelsE7Optimizer" -verify_arch "$MAC_ARCH"
           codesign --force --deep --sign - "$MAC_APP_PATH"
           codesign --verify --deep --strict "$MAC_APP_PATH"
           stage="$(mktemp -d)"
