@@ -49,6 +49,7 @@ jobs:
             mac_arch: x86_64
           - name: macOS Apple Silicon
             runner: macos-15
+            java_distribution: zulu
             platform: '--mac dir'
             architecture: '--arm64'
             artifact: macos-apple-silicon
@@ -64,7 +65,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: ${{ matrix.java_distribution || 'temurin' }}
           java-version: '8'
           cache: maven
           cache-dependency-path: backend/pom.xml
