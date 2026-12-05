@@ -10,7 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  resolve-game-data:
+    name: Resolve upstream game data
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.upstream.outputs.revision }}
+    steps:
+      - name: Resolve the upstream main commit
+        id: upstream
+        shell: bash
+        run: |
+          revision="$(git ls-remote --exit-code https://github.com/fribbels/Fribbels-Epic-7-Optimizer.git refs/heads/main | cut -f1)"
+          test -n "$revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
   package:
+    needs: resolve-game-data
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -62,6 +77,20 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Check out upstream game data
+        uses: actions/checkout@v7
+        with:
+          repository: fribbels/Fribbels-Epic-7-Optimizer
+          ref: ${{ needs.resolve-game-data.outputs.revision }}
+          path: .upstream-game-data
+          persist-credentials: false
+          sparse-checkout: |
+            data/cache
+            data/cachedimages
+            data/locales/zh
+            data/locales/zh-TW
+      - name: Bundle current game data
+        run: node internals/scripts/SyncUpstreamGameData.js .upstream-game-data/data data
       - name: Install Yarn Classic
         run: npm install --global yarn@1.22.22
       - name: Install locked build and application dependencies
@@ -78,7 +107,7 @@ jobs:
         run: |
           yarn electron-builder $PACKAGE_PLATFORM "$PACKAGE_ARCHITECTURE" --publish never \
             --config.npmRebuild=false \
-            --config.extraMetadata.version=1.10.0-templates.preview.2 \
+            --config.extraMetadata.version=1.10.0-templates.preview.3 \
             --config.publish.provider=github \
             --config.publish.owner="${GITHUB_REPOSITORY%/*}" \
             --config.publish.repo="${GITHUB_REPOSITORY#*/}"
@@ -96,7 +125,7 @@ jobs:
           trap 'rm -rf "$stage"' EXIT
           ditto "$MAC_APP_PATH" "$stage/FribbelsE7Optimizer.app"
           ln -s /Applications "$stage/Applications"
-          image="release/FribbelsE7Optimizer-1.10.0-templates.preview.2-$MAC_ARCH.dmg"
+          image="release/FribbelsE7Optimizer-1.10.0-templates.preview.3-$MAC_ARCH.dmg"
           hdiutil create -fs APFS -format UDZO -volname "Fribbels E7 Optimizer" -srcfolder "$stage" "$image"
           hdiutil verify "$image"
       - name: Upload installer

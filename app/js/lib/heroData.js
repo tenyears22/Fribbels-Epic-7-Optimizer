@@ -2,88 +2,88 @@ var heroesByName = {};
 var artifactsByName = {};
 var eesByName = {};
 
-var HERO_CACHE = "http://e7-optimizer-game-data.s3-accelerate.amazonaws.com/herodata.json?";
-var ARTIFACT_CACHE = "http://e7-optimizer-game-data.s3-accelerate.amazonaws.com/artifactdata.json?";
+const fs = require('fs');
+const path = require('path');
+const { app } = require('@electron/remote');
 
-global.TEST = true
+const upstreamDataUrl = 'https://raw.githubusercontent.com/fribbels/Fribbels-Epic-7-Optimizer/main/data/cache/';
+const syncTimeoutMs = 5000;
 
-function UrlExists(url, cb){
-    jQuery.ajax({
-        url:      url,
-        dataType: 'text',
-        type:     'GET',
-        complete:  function(xhr){
-            if(typeof cb === 'function')
-               cb.apply(this, [xhr.status]);
-        }
-    });
+function isHeroData(hero) {
+    const status = hero?.calculatedStatus;
+    return Boolean(status?.lv50FiveStarFullyAwakened && status?.lv60SixStarFullyAwakened) &&
+        Object.values(hero.skills || {}).every(skill =>
+            !skill || (Array.isArray(skill.hitTypes) && Array.isArray(skill.options)));
 }
 
-try {
-    UrlExists('http://e7-optimizer-game-data.s3-accelerate.amazonaws.com/herodata.json?', function(status) {
-        if(status === 200) {
-           // file was found
-           console.log('Amazon is available, using aws');
-           HERO_CACHE = "http://e7-optimizer-game-data.s3-accelerate.amazonaws.com/herodata.json?";
-           ARTIFACT_CACHE = "http://e7-optimizer-game-data.s3-accelerate.amazonaws.com/artifactdata.json?";
-        } else {
-           // file not found
-           console.log('Amazon is not available, using Azure');
-           HERO_CACHE = "https://fribbels-epic-7-optimizer-cn.azurewebsites.net/data/cache/herodata.json?";
-           ARTIFACT_CACHE = "https://fribbels-epic-7-optimizer-cn.azurewebsites.net/data/cache/artifactdata.json?";
-        }
-    });
-} catch (e) {
-    console.log("Error checking url, using aws", e);
+function isArtifactData(artifact) {
+    return Boolean(artifact?.stats);
+}
+
+function parseGameData(text, isEntryValid) {
+    const data = JSON.parse(text);
+    if (!data || typeof data !== 'object' || Array.isArray(data) ||
+        !Object.keys(data).length || !Object.values(data).every(isEntryValid)) {
+        throw new Error('Invalid game data');
+    }
+    return data;
+}
+
+async function readGameData(file, isEntryValid) {
+    try {
+        return parseGameData(await fs.promises.readFile(file, 'utf8'), isEntryValid);
+    } catch (error) {
+        if (error.code !== 'ENOENT') console.warn('Could not read game data from ' + file, error);
+        return {};
+    }
+}
+
+async function loadGameData(fileName, isEntryValid) {
+    const cacheDirectory = path.join(app.getPath('userData'), 'game-data');
+    const cacheFile = path.join(cacheDirectory, fileName);
+    const bundledFile = path.join(Files.getDataPath(), 'cache', fileName);
+    const [bundled, cached] = await Promise.all([
+        readGameData(bundledFile, isEntryValid),
+        readGameData(cacheFile, isEntryValid),
+    ]);
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), syncTimeoutMs);
+    let latest;
+    let text;
+    try {
+        const response = await fetch(upstreamDataUrl + fileName, {
+            cache: 'no-cache',
+            signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        text = await response.text();
+        latest = parseGameData(text, isEntryValid);
+    } catch (error) {
+        console.warn('Using local game data for ' + fileName, error);
+        return { ...bundled, ...cached };
+    } finally {
+        clearTimeout(timeout);
+    }
+
+    try {
+        await fs.promises.mkdir(cacheDirectory, { recursive: true });
+        const temporaryFile = cacheFile + '.' + process.pid + '.tmp';
+        await fs.promises.writeFile(temporaryFile, text);
+        await fs.promises.rename(temporaryFile, cacheFile);
+    } catch (error) {
+        console.warn('Could not cache ' + fileName, error);
+    }
+    return { ...bundled, ...latest };
 }
 
 module.exports = {
 
     initialize: async () => {
-        try {
-            var heroesByNameStr = await Files.readFileSync(Files.getDataPath() + '/cache/herodata.json');
-            heroesByName = JSON.parse(heroesByNameStr);
-            // const heroNameList = Object.keys(heroesByName);
-        } catch (e) {
-            console.warn("Error loading hero data from file", e)
-        }
-
-        try {
-            var artifactsByNameStr = await Files.readFileSync(Files.getDataPath() + '/cache/artifactdata.json');
-            artifactsByName = JSON.parse(artifactsByNameStr);
-            // const artifactNameList = Object.keys(artifactsByName);
-        } catch (e) {
-            console.warn("Error loading artifact data from file", e)
-        }
-
-        try {
-            if (global.TEST) {
-                const heroOverride = JSON.parse(await Files.readFileSync(Files.getDataPath() + "/cache/herodata.json"));
-                heroesByName = heroOverride;
-            } else {
-                const heroOverride = await fetchCache(HERO_CACHE);
-                heroesByName = heroOverride;
-            }
-            console.warn("HERO OVERRIDES")
-            console.warn(heroesByName)
-        } catch (e) {
-            console.error(e)
-        }
-
-        try {
-
-            if (global.TEST) {
-                const artifactOverride = JSON.parse(await Files.readFileSync(Files.getDataPath() + "/cache/artifactdata.json"));
-                artifactsByName = artifactOverride;
-            } else {
-                const artifactOverride = await fetchCache(ARTIFACT_CACHE);
-                artifactsByName = artifactOverride;
-            }
-            console.warn("ARTIFACT OVERRIDES")
-            console.warn(artifactsByName)
-        } catch (e) {
-            console.error(e)
-        }
+        [heroesByName, artifactsByName] = await Promise.all([
+            loadGameData('herodata.json', isHeroData),
+            loadGameData('artifactdata.json', isArtifactData),
+        ]);
 
         const baseStatsByName = {};
         Object.keys(heroesByName)
@@ -239,23 +239,6 @@ module.exports = {
         }
         return baseStats.lv60SixStarFullyAwakened;
     },
-}
-
-async function fetchCache(url) {
-    console.log("Fetching from url: " + url);
-    var myHeaders = new Headers();
-    myHeaders.append('pragma', 'no-cache');
-    myHeaders.append('cache-control', 'no-cache');
-
-    const response = await fetch(url, {
-        method: 'GET',
-        headers: myHeaders,
-    });
-    const text = await response.text();
-    const json = JSON.parse(text);
-    console.log("Finished fetching from url: " + url);
-
-    return json;
 }
 
 function manualFetchData() {
